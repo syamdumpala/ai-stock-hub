@@ -61,6 +61,24 @@ services:
     command: ["alembic", "upgrade", "head"]
     logging: *default-logging
 
+  bootstrap:
+    <<: *api-image
+    profiles: ["bootstrap"]
+    restart: "no"
+    env_file: .env.production
+    environment:
+      <<: *api-environment
+      # The seed is intentionally blocked in production. This isolated one-time
+      # container uses staging mode while all long-running services stay production.
+      STOCKHUB_ENVIRONMENT: staging
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./scripts/seed.py:/app/scripts/seed.py:ro
+    command: ["python", "/app/scripts/seed.py"]
+    logging: *default-logging
+
   api:
     <<: *api-image
     restart: unless-stopped

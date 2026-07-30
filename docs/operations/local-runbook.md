@@ -41,7 +41,7 @@ This starts:
 - NGINX edge on `http://localhost:8080`
 - Celery worker and Celery beat
 
-API documentation is available at `http://localhost:8000/docs`. Health endpoints are
+API documentation is available at `http://localhost:8000/api/v1/docs`. Health endpoints are
 `http://localhost:8000/health/live` and `http://localhost:8000/health/ready`.
 
 ## Run without Docker

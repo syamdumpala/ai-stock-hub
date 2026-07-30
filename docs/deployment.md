@@ -20,6 +20,12 @@ UDP 443. Do not expose ports 3000, 5432, 6379, or 8000.
 Create an `A` DNS record for the production hostname pointing to the server's public
 IPv4 address. Add an `AAAA` record only if IPv6 is configured on the server.
 
+For a no-cost demo, an Oracle Cloud Always Free Ampere A1 VM currently provides enough
+capacity for this complete stack. If no domain is available, a hostname containing the
+public IP, such as `203-0-113-10.sslip.io`, resolves to that IP without registration.
+Use the generated hostname as `STOCKHUB_DOMAIN`. A domain you control is preferable for
+a long-lived deployment.
+
 ## 2. Install Docker
 
 Install Docker Engine and the Compose plugin from Docker's official Ubuntu repository:
@@ -49,6 +55,7 @@ Set at least:
 - `ACME_EMAIL` to the certificate-administration email
 - `POSTGRES_PASSWORD` to a unique URL-safe password
 - `STOCKHUB_JWT_SECRET` to at least 32 random characters
+- every `STOCKHUB_SEED_*` value to a unique demo credential
 - `STOCKHUB_OPENAI_API_KEY` if OpenAI-backed features should be enabled
 
 Generate secrets on the server:
@@ -59,13 +66,19 @@ openssl rand -hex 32
 
 Never commit `.env.production`.
 
-## 4. Validate and start the full stack
+## 4. Validate and initialize the full stack
 
 ```bash
 sudo docker compose \
   --env-file .env.production \
   -f compose.production.yaml \
   config --quiet
+
+sudo docker compose \
+  --env-file .env.production \
+  -f compose.production.yaml \
+  --profile bootstrap \
+  run --rm bootstrap
 
 sudo docker compose \
   --env-file .env.production \
@@ -94,15 +107,20 @@ curl -fsS "https://YOUR_DOMAIN/health/ready"
 
 The application is then available at `https://YOUR_DOMAIN`.
 
-## 5. Create initial data
+## 5. Initial data and request delivery
 
-The development seed intentionally refuses to run with
-`STOCKHUB_ENVIRONMENT=production`. Create production users through an approved
-administrative workflow. If this is only a demonstration environment, seed it before
-launch using a separate staging configuration and immediately replace all seeded
-passwords.
+The `bootstrap` profile is an explicit one-time demo initializer. Its isolated container
+uses staging mode because the seed intentionally refuses to run in production. The API,
+worker, scheduler, and frontend continue to run with production validation enabled.
+The seed is tenant-idempotent and will not overwrite an existing `stockhub` workspace.
 
-Do not weaken the production check or put seed passwords in Git.
+Do not enable the bootstrap profile during normal `up` operations. Do not weaken the
+production check or put seed passwords in Git.
+
+Product requests are committed by the API immediately. Celery worker and beat must both
+remain online so queued email notifications and the transactional outbox are processed.
+The outbox publishes authorized Redis events to the WebSocket endpoint, allowing the
+manager and administrator screens to refresh without waiting for a manual reload.
 
 ## Updating
 
