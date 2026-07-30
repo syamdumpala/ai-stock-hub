@@ -117,6 +117,15 @@ if (-not (Test-Http 'http://127.0.0.1:3000/login')) {
     (Join-Path $runRoot 'public-web.out.log') `
     (Join-Path $runRoot 'public-web.err.log') | Out-Null
 }
+for ($attempt = 0; $attempt -lt 45; $attempt += 1) {
+  if (Test-Http 'http://127.0.0.1:3000/login') {
+    break
+  }
+  Start-Sleep -Seconds 1
+}
+if (-not (Test-Http 'http://127.0.0.1:3000/login')) {
+  throw 'StockHub production frontend did not become ready.'
+}
 
 if (-not (Test-Port 8080)) {
   Start-TrackedProcess `
@@ -159,7 +168,7 @@ for ($attempt = 0; $attempt -lt 60; $attempt += 1) {
     $publicUrl = $match.Value
     break
   }
-  if (Test-Path -LiteralPath $publicUrlFile) {
+  if ($tunnelRunning -and (Test-Path -LiteralPath $publicUrlFile)) {
     $savedUrl = (Get-Content -LiteralPath $publicUrlFile -Raw).Trim()
     if ($savedUrl -match '^https://[a-z0-9-]+\.trycloudflare\.com$') {
       $publicUrl = $savedUrl
