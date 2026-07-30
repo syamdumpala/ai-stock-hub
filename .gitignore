@@ -1,4 +1,5 @@
 .env
+.env.production
 .venv/
 .runtime/
 .run/
@@ -21,6 +22,7 @@ celerybeat-schedule*
 .DS_Store
 .idea/
 .vscode/
+
 # Next.js
 .next/
 .next-dev/

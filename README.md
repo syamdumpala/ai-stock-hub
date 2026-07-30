@@ -17,6 +17,7 @@ normal approval workflows.
 - [Technology](#technology)
 - [Repository structure](#repository-structure)
 - [Quick start](#quick-start)
+- [Production deployment](docs/deployment.md)
 - [Configuration](#configuration)
 - [Development workflow](#development-workflow)
 - [API and application URLs](#api-and-application-urls)
@@ -76,7 +77,7 @@ Never place development or production passwords in this README or in screenshot 
 
 ### Planned or incomplete
 
-- Production deployment and managed cloud infrastructure
+- Multi-instance cloud orchestration and high-availability infrastructure
 - Full procurement, supplier, transfer, return, and notification workflows
 - Production observability, backup automation, and disaster-recovery verification
 - Predictive demand forecasting, anomaly detection, and reorder recommendations
@@ -496,6 +497,7 @@ evidence.
 
 ## Documentation
 
+- [Production deployment](docs/deployment.md)
 - [System architecture](docs/architecture/system-architecture.md)
 - [Local operations runbook](docs/operations/local-runbook.md)
 - [Business analysis](docs/phases/01-business-analysis.md)

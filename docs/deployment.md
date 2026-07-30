@@ -1,0 +1,125 @@
+# Production deployment
+
+The production stack runs on one Ubuntu server with Docker Compose:
+
+- Caddy is the only public container and serves HTTPS on ports 80 and 443.
+- Next.js, FastAPI, Celery worker, and Celery beat run on the private Compose network.
+- PostgreSQL and Redis persist to Docker volumes and are not exposed publicly.
+- Alembic migrations complete before the API, worker, or scheduler starts.
+
+This is the simplest production topology for the current application. For higher
+availability, replace the database and Redis containers with managed services and run
+the application services on a multi-instance platform.
+
+## 1. Provision the server and domain
+
+Create an Ubuntu 24.04 LTS server with at least 2 vCPU, 4 GB RAM, and 40 GB storage.
+Use an SSH key, create a non-root sudo user, and allow inbound TCP 22, 80, and 443 plus
+UDP 443. Do not expose ports 3000, 5432, 6379, or 8000.
+
+Create an `A` DNS record for the production hostname pointing to the server's public
+IPv4 address. Add an `AAAA` record only if IPv6 is configured on the server.
+
+## 2. Install Docker
+
+Install Docker Engine and the Compose plugin from Docker's official Ubuntu repository:
+
+<https://docs.docker.com/engine/install/ubuntu/>
+
+Verify the installation:
+
+```bash
+sudo docker run --rm hello-world
+sudo docker compose version
+```
+
+## 3. Clone and configure StockHub
+
+```bash
+git clone https://github.com/syamdumpala/ai-stock-hub.git
+cd ai-stock-hub
+cp .env.production.example .env.production
+chmod 600 .env.production
+nano .env.production
+```
+
+Set at least:
+
+- `STOCKHUB_DOMAIN` to the DNS hostname, without `https://`
+- `ACME_EMAIL` to the certificate-administration email
+- `POSTGRES_PASSWORD` to a unique URL-safe password
+- `STOCKHUB_JWT_SECRET` to at least 32 random characters
+- `STOCKHUB_OPENAI_API_KEY` if OpenAI-backed features should be enabled
+
+Generate secrets on the server:
+
+```bash
+openssl rand -hex 32
+```
+
+Never commit `.env.production`.
+
+## 4. Validate and start the full stack
+
+```bash
+sudo docker compose \
+  --env-file .env.production \
+  -f compose.production.yaml \
+  config --quiet
+
+sudo docker compose \
+  --env-file .env.production \
+  -f compose.production.yaml \
+  up -d --build
+```
+
+Caddy obtains and renews the TLS certificate automatically after DNS points to the
+server and ports 80/443 are reachable.
+
+Check the deployment:
+
+```bash
+sudo docker compose \
+  --env-file .env.production \
+  -f compose.production.yaml \
+  ps
+
+sudo docker compose \
+  --env-file .env.production \
+  -f compose.production.yaml \
+  logs --tail=100 migrate api web edge
+
+curl -fsS "https://YOUR_DOMAIN/health/ready"
+```
+
+The application is then available at `https://YOUR_DOMAIN`.
+
+## 5. Create initial data
+
+The development seed intentionally refuses to run with
+`STOCKHUB_ENVIRONMENT=production`. Create production users through an approved
+administrative workflow. If this is only a demonstration environment, seed it before
+launch using a separate staging configuration and immediately replace all seeded
+passwords.
+
+Do not weaken the production check or put seed passwords in Git.
+
+## Updating
+
+```bash
+git pull --ff-only
+sudo docker compose \
+  --env-file .env.production \
+  -f compose.production.yaml \
+  up -d --build
+```
+
+The migration container applies new Alembic migrations before dependent services start.
+
+## Backups and operations
+
+- Take encrypted daily PostgreSQL backups and regularly test a restore.
+- Back up the Caddy and PostgreSQL volumes or use provider volume snapshots.
+- Monitor disk space, container health, and `/health/ready`.
+- Review `docker compose logs` after every deployment.
+- Apply operating-system and Docker security updates regularly.

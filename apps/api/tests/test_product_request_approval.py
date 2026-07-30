@@ -5,7 +5,7 @@ from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import Request
+from fastapi import BackgroundTasks, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from stockhub.core.errors import AppError
 from stockhub.modules.catalog.models import Product
@@ -147,6 +147,7 @@ async def test_non_admin_cannot_use_manual_adjustment_even_with_stale_permission
                 reason="Direct manager receipt",
             ),
             request=cast(Request, None),
+            background_tasks=BackgroundTasks(),
             db=cast(AsyncSession, None),
             principal=manager,
             idempotency_key="manager-direct-stock",
@@ -172,6 +173,7 @@ async def test_admin_manual_inbound_requires_manager_request_approval() -> None:
                 reason="Direct admin receipt",
             ),
             request=cast(Request, None),
+            background_tasks=BackgroundTasks(),
             db=cast(AsyncSession, None),
             principal=admin,
             idempotency_key="admin-direct-stock",

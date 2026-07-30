@@ -1,0 +1,12 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$STOCKHUB_DOMAIN} {
+	encode zstd gzip
+
+	@backend path /api/* /health/*
+	reverse_proxy @backend api:8000
+
+	reverse_proxy web:3000
+}

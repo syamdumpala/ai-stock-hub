@@ -1,0 +1,192 @@
+x-api-image: &api-image
+  image: stockhub-api:production
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+
+x-api-environment: &api-environment
+  STOCKHUB_ENVIRONMENT: production
+  STOCKHUB_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-stockhub}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-stockhub}
+  STOCKHUB_REDIS_URL: redis://redis:6379/0
+  STOCKHUB_JWT_SECRET: ${STOCKHUB_JWT_SECRET:?Set STOCKHUB_JWT_SECRET}
+  STOCKHUB_COOKIE_SECURE: "true"
+  STOCKHUB_COOKIE_DOMAIN: ""
+  STOCKHUB_ALLOWED_ORIGINS: '["https://${STOCKHUB_DOMAIN:?Set STOCKHUB_DOMAIN}"]'
+  STOCKHUB_PUBLIC_WEB_URL: https://${STOCKHUB_DOMAIN:?Set STOCKHUB_DOMAIN}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-stockhub}
+      POSTGRES_USER: ${POSTGRES_USER:-stockhub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - stockhub-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - stockhub-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *default-logging
+
+  migrate:
+    <<: *api-image
+    restart: "no"
+    env_file: .env.production
+    environment: *api-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+    logging: *default-logging
+
+  api:
+    <<: *api-image
+    restart: unless-stopped
+    env_file: .env.production
+    environment: *api-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    command:
+      [
+        "uvicorn",
+        "stockhub.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--proxy-headers",
+        "--forwarded-allow-ips=*",
+      ]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    logging: *default-logging
+
+  worker:
+    <<: *api-image
+    restart: unless-stopped
+    env_file: .env.production
+    environment: *api-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    command:
+      [
+        "celery",
+        "-A",
+        "stockhub.worker:celery_app",
+        "worker",
+        "--loglevel=info",
+      ]
+    logging: *default-logging
+
+  beat:
+    <<: *api-image
+    restart: unless-stopped
+    env_file: .env.production
+    environment: *api-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    command:
+      [
+        "celery",
+        "-A",
+        "stockhub.worker:celery_app",
+        "beat",
+        "--loglevel=info",
+        "--schedule=/var/lib/celery/celerybeat-schedule",
+      ]
+    volumes:
+      - stockhub-celerybeat:/var/lib/celery
+    logging: *default-logging
+
+  web:
+    image: stockhub-web:production
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: /api/v1
+        NEXT_PUBLIC_WS_URL: ""
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:3000/login').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    logging: *default-logging
+
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      STOCKHUB_DOMAIN: ${STOCKHUB_DOMAIN:?Set STOCKHUB_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL}
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - stockhub-caddy-data:/data
+      - stockhub-caddy-config:/config
+    logging: *default-logging
+
+volumes:
+  stockhub-postgres:
+  stockhub-redis:
+  stockhub-celerybeat:
+  stockhub-caddy-data:
+  stockhub-caddy-config:
