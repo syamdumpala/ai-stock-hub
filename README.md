@@ -17,6 +17,7 @@ normal approval workflows.
 - [Technology](#technology)
 - [Repository structure](#repository-structure)
 - [Quick start](#quick-start)
+- [Run modes and always-on links](#run-modes-and-always-on-links)
 - [Production deployment](docs/deployment.md)
 - [Configuration](#configuration)
 - [Development workflow](#development-workflow)
@@ -273,11 +274,55 @@ Web application:
 npm run dev --prefix apps/web
 ```
 
+For the Windows native local stack used during development, the project also includes
+local helper scripts:
+
+```powershell
+.\scripts\start_local_watchdog.ps1
+```
+
+This starts a watchdog for the local API, web app, Celery worker, Celery beat, approval
+emails, and low-stock processing. Keep the computer awake while using the local app.
+
 For a containerized full stack after database initialization:
 
 ```powershell
 docker compose up --build
 ```
+
+## Run modes and always-on links
+
+StockHub has three practical run modes:
+
+| Mode | URL type | Works after this computer shuts down? | Use case |
+| --- | --- | --- | --- |
+| Local development | `http://localhost:3000/login` | No | Fast coding and testing on one machine |
+| Temporary public tunnel | `https://*.trycloudflare.com` | No | Short demos while this machine stays awake |
+| Production deployment | `https://YOUR_DOMAIN` | Yes | Real always-on access for users and email approval links |
+
+Localhost and temporary tunnel links are served by processes running on this computer.
+If Windows sleeps, loses network, signs out, or shuts down, those links stop. For a link
+that works at any time, deploy the production stack to an always-on VPS or cloud server
+using [Production deployment](docs/deployment.md). That deployment runs the web app,
+API, PostgreSQL, Redis, Celery worker, and Celery beat as server processes instead of
+desktop terminal processes.
+
+For a temporary public demo from Windows after a production web build exists:
+
+```powershell
+npm run build --prefix apps/web
+.\scripts\start_public_stockhub.ps1
+```
+
+The script starts the local production server, API, queue, worker, scheduler, Caddy edge,
+and Cloudflare quick tunnel, then writes the current public URL to:
+
+```text
+.run/public-url.txt
+```
+
+Use `.\scripts\watch_public_stockhub.ps1` only for a machine that must keep a temporary
+demo alive while it remains powered on. It is not a replacement for cloud hosting.
 
 ## Configuration
 
@@ -303,12 +348,14 @@ All backend variables use the `STOCKHUB_` prefix. Important settings include:
 | `STOCKHUB_APPROVAL_TOKEN_MINUTES` | Lifetime of a single-use email review token |
 | `STOCKHUB_LOW_STOCK_THRESHOLD` | Available branch/product quantity that triggers an alert; default `10` |
 | `NEXT_PUBLIC_API_URL` | Browser-visible REST base URL |
+| `NEXT_PUBLIC_WS_URL` | Browser-visible WebSocket URL |
 
 ### Secure product-request email approvals
 
 When enabled, a manager's committed product request creates a notification delivery in
-the same database transaction. Celery beat finds pending deliveries, and the worker sends
-a responsive HTML email containing branch, requester, product, quantity, priority, and
+the same database transaction. After the commit, the API wakes the notification task
+immediately; Celery beat also sweeps pending deliveries as a backup. The worker sends a
+responsive HTML email containing branch, requester, product, quantity, priority, and
 reason. SMTP failure is retried in the background and never rolls back the product request.
 
 The email contains one short-lived, single-use review link. Opening it does not approve
@@ -323,12 +370,33 @@ product in every active branch. A quantity at or below
 `STOCKHUB_LOW_STOCK_THRESHOLD` creates a durable low-stock alert. New alerts are combined
 into one responsive HTML digest to avoid mailbox flooding. The alert remains active while
 stock is low, suppressing duplicate emails; it is resolved after recovery, allowing a new
-email if the product later becomes low again.
+email if the product later becomes low again. Inventory adjustments and completed sales
+also wake low-stock processing immediately, with Celery beat remaining as the periodic
+backup.
 
 For Gmail or another hosted mailbox, use the provider's SMTP host and a dedicated app
 password or SMTP credential. Do not place a normal account password in the repository.
 Production review links must use HTTPS.
-| `NEXT_PUBLIC_WS_URL` | Browser-visible WebSocket URL |
+
+Email delivery requires all of the following to be true:
+
+- `STOCKHUB_NOTIFICATION_EMAIL_ENABLED=true`
+- `STOCKHUB_NOTIFICATION_APPROVAL_EMAIL` is set to the administrator recipient
+- `STOCKHUB_SMTP_HOST`, `STOCKHUB_SMTP_USERNAME`, `STOCKHUB_SMTP_PASSWORD`, and
+  `STOCKHUB_SMTP_FROM_EMAIL` are valid for the mail provider
+- the API can reach the SMTP server
+- Celery worker and Celery beat are running for scheduled retries and low-stock sweeps
+
+To manually inspect the notification queue in development:
+
+```powershell
+$env:PGPASSWORD='<postgres-password>'
+psql -h localhost -U postgres -d stockhub -c "select kind, recipient, subject, status, attempts, next_attempt_at, sent_at, left(coalesce(last_error,''),240) as last_error from notification_deliveries order by created_at desc limit 20;"
+psql -h localhost -U postgres -d stockhub -c "select recipient, status, attempts, next_attempt_at, sent_at, left(coalesce(last_error,''),240) as last_error from notification_low_stock_alerts order by created_at desc limit 20;"
+```
+
+Pending rows with `attempts = 0` mean the sender has not picked them up yet. Failed rows
+include the SMTP or network reason in `last_error`.
 
 Use `.env.example` as the complete template. Production secrets belong in a secret
 manager, not in an image, repository, log, or frontend variable.

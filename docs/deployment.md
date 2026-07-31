@@ -118,9 +118,33 @@ Do not enable the bootstrap profile during normal `up` operations. Do not weaken
 production check or put seed passwords in Git.
 
 Product requests are committed by the API immediately. Celery worker and beat must both
-remain online so queued email notifications and the transactional outbox are processed.
-The outbox publishes authorized Redis events to the WebSocket endpoint, allowing the
-manager and administrator screens to refresh without waiting for a manual reload.
+remain online so queued email notifications, low-stock sweeps, and the transactional
+outbox are processed. The API also wakes the notification tasks immediately after product
+requests, completed sales, and qualifying inventory changes; Celery beat remains the
+scheduled retry and low-stock backup. The outbox publishes authorized Redis events to the
+WebSocket endpoint, allowing the manager and administrator screens to refresh without
+waiting for a manual reload.
+
+For always-on approval and low-stock emails, configure SMTP in `.env.production` before
+sharing the production URL:
+
+- `STOCKHUB_NOTIFICATION_EMAIL_ENABLED=true`
+- `STOCKHUB_NOTIFICATION_APPROVAL_EMAIL` set to the administrator mailbox
+- `STOCKHUB_SMTP_HOST`, `STOCKHUB_SMTP_PORT`, `STOCKHUB_SMTP_USERNAME`,
+  `STOCKHUB_SMTP_PASSWORD`, and `STOCKHUB_SMTP_FROM_EMAIL`
+
+`compose.production.yaml` derives `STOCKHUB_PUBLIC_WEB_URL=https://YOUR_DOMAIN` from
+`STOCKHUB_DOMAIN`, so approval links use the public HTTPS URL automatically.
+
+Use a provider app password or SMTP-specific credential, not an ordinary mailbox
+password. After deployment, confirm the queue processes with:
+
+```bash
+sudo docker compose \
+  --env-file .env.production \
+  -f compose.production.yaml \
+  logs --tail=100 worker beat
+```
 
 ## Updating
 
