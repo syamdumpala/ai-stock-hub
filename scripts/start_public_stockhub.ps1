@@ -164,6 +164,28 @@ $publicUrlFile = Join-Path $runRoot 'public-url.txt'
 $tunnelRunning = Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue |
   Where-Object { $_.Path -eq $cloudflared } |
   Select-Object -First 1
+$savedPublicUrl = $null
+if (Test-Path -LiteralPath $publicUrlFile) {
+  $candidateUrl = (Get-Content -LiteralPath $publicUrlFile -Raw).Trim()
+  if ($candidateUrl -match '^https://[a-z0-9-]+\.trycloudflare\.com$') {
+    $savedPublicUrl = $candidateUrl
+  }
+}
+if ($tunnelRunning -and $savedPublicUrl) {
+  $publicHealth = Test-Http "$savedPublicUrl/health/ready"
+  if (-not $publicHealth) {
+    Start-Sleep -Seconds 3
+    $publicHealth = Test-Http "$savedPublicUrl/health/ready"
+  }
+  if (-not $publicHealth) {
+    $expiredTunnelId = $tunnelRunning.Id
+    Stop-Process -Id $expiredTunnelId -Force -ErrorAction SilentlyContinue
+    Wait-Process -Id $expiredTunnelId -Timeout 10 -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    $tunnelRunning = $null
+    Write-LauncherLog "replacing unreachable tunnel $savedPublicUrl"
+  }
+}
 if (-not $tunnelRunning) {
   Set-Content -LiteralPath (Join-Path $runRoot 'cloudflared.out.log') -Value ''
   Set-Content -LiteralPath (Join-Path $runRoot 'cloudflared.err.log') -Value ''
@@ -193,12 +215,9 @@ for ($attempt = 0; $attempt -lt 60; $attempt += 1) {
     $publicUrl = $match.Value
     break
   }
-  if ($tunnelRunning -and (Test-Path -LiteralPath $publicUrlFile)) {
-    $savedUrl = (Get-Content -LiteralPath $publicUrlFile -Raw).Trim()
-    if ($savedUrl -match '^https://[a-z0-9-]+\.trycloudflare\.com$') {
-      $publicUrl = $savedUrl
-      break
-    }
+  if ($tunnelRunning -and $savedPublicUrl) {
+    $publicUrl = $savedPublicUrl
+    break
   }
   Start-Sleep -Seconds 1
 }
