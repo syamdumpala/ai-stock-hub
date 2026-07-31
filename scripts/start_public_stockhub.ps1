@@ -40,6 +40,31 @@ function Test-Http([string]$url) {
   }
 }
 
+function Test-Redis {
+  if (-not (Test-Port 6379)) {
+    return $false
+  }
+  $previousPreference = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $response = & $redisCli -h 127.0.0.1 -p 6379 ping 2>$null
+    return $response -eq 'PONG'
+  } finally {
+    $ErrorActionPreference = $previousPreference
+  }
+}
+
+function Test-Worker {
+  $previousPreference = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $response = & $python -m celery -A stockhub.worker:celery_app inspect ping --timeout=5 2>$null
+    return $LASTEXITCODE -eq 0 -and ($response -join "`n") -match 'pong'
+  } finally {
+    $ErrorActionPreference = $previousPreference
+  }
+}
+
 function Test-PidFile([string]$path) {
   if (-not (Test-Path -LiteralPath $path)) {
     return $false
@@ -86,20 +111,20 @@ function Start-TrackedProcess(
 
 Write-LauncherLog 'startup requested'
 
-if ((& $redisCli -h 127.0.0.1 -p 6379 ping 2>$null) -ne 'PONG') {
+if (-not (Test-Redis)) {
   Start-TrackedProcess `
     $redis @($redisConfig) $projectRoot `
     (Join-Path $runRoot 'public-redis.pid') `
     (Join-Path $runRoot 'public-redis.out.log') `
     (Join-Path $runRoot 'public-redis.err.log') | Out-Null
   for ($attempt = 0; $attempt -lt 30; $attempt += 1) {
-    if ((& $redisCli -h 127.0.0.1 -p 6379 ping 2>$null) -eq 'PONG') {
+    if (Test-Redis) {
       break
     }
     Start-Sleep -Seconds 1
   }
 }
-if ((& $redisCli -h 127.0.0.1 -p 6379 ping 2>$null) -ne 'PONG') {
+if (-not (Test-Redis)) {
   throw 'Redis-compatible queue did not become ready.'
 }
 
@@ -228,8 +253,7 @@ if ($publicUrlChanged -and (Test-PidFile $workerPid)) {
   Stop-Process -Id $existingWorkerId -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 2
 }
-$workerPing = & $python -m celery -A stockhub.worker:celery_app inspect ping --timeout=5 2>$null
-$workerReady = $LASTEXITCODE -eq 0 -and ($workerPing -join "`n") -match 'pong'
+$workerReady = Test-Worker
 if (-not $workerReady) {
   Start-TrackedProcess `
     $python @(
