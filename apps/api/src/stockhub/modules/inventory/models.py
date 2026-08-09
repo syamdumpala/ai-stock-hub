@@ -6,10 +6,12 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -111,6 +113,22 @@ class ProductRequest(UUIDPrimaryKeyMixin, TimestampMixin, VersionMixin, Base):
         CheckConstraint(
             "status IN ('requested', 'approved', 'rejected', 'fulfilled')",
             name="valid_product_request_status",
+        ),
+        Index(
+            "uq_inventory_open_request_product",
+            "tenant_id",
+            "branch_id",
+            "product_id",
+            unique=True,
+            postgresql_where=text("status = 'requested' AND product_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_inventory_open_request_name",
+            "tenant_id",
+            "branch_id",
+            text("lower(product_name)"),
+            unique=True,
+            postgresql_where=text("status = 'requested' AND product_id IS NULL"),
         ),
     )
 

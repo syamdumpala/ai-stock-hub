@@ -79,6 +79,11 @@ async def _publish_outbox_batch(batch_size: int = 100) -> int:
             event.published_at = datetime.now(UTC)
             published += 1
         await db.commit()
+    await redis_client.set(
+        "stockhub:worker:heartbeat",
+        datetime.now(UTC).isoformat(),
+        ex=30,
+    )
     return published
 
 
@@ -89,9 +94,11 @@ def publish_outbox() -> int:
 
 @celery_app.task(name="stockhub.deliver_notification_emails")  # type: ignore[untyped-decorator]
 def deliver_notification_emails() -> int:
+    get_settings.cache_clear()
     return worker_event_loop.run_until_complete(deliver_pending_approval_emails())
 
 
 @celery_app.task(name="stockhub.process_low_stock_alerts")  # type: ignore[untyped-decorator]
 def process_low_stock_alerts_task() -> int:
+    get_settings.cache_clear()
     return worker_event_loop.run_until_complete(process_low_stock_alerts())

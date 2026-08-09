@@ -103,9 +103,17 @@ sudo docker compose \
   logs --tail=100 migrate api web edge
 
 curl -fsS "https://YOUR_DOMAIN/health/ready"
+
+python scripts/verify_integrations.py \
+  --require-public \
+  --require-email \
+  --require-openai
 ```
 
 The application is then available at `https://YOUR_DOMAIN`.
+Omit `--require-openai` only when deterministic/verified assistant mode is intentional.
+The integration verifier authenticates to SMTP without sending a message and checks that
+the configured OpenAI API key can access the selected model.
 
 ## 5. Initial data and request delivery
 

@@ -12,7 +12,8 @@ $redisCli = Join-Path $projectRoot '.run\memurai-4.1.8\tools\memurai-cli.exe'
 $redisConfig = Join-Path $projectRoot '.runtime\memurai.conf'
 $caddy = Join-Path $projectRoot '.runtime\tunnel-tools\caddy\caddy.exe'
 $caddyConfig = Join-Path $projectRoot 'infra\caddy\Caddyfile.tunnel'
-$cloudflared = Join-Path $projectRoot '.runtime\tunnel-tools\cloudflared.exe'
+$ngrok = Join-Path $projectRoot '.runtime\ngrok\ngrok.exe'
+$publicUrl = 'https://scorn-bluff-conical.ngrok-free.dev'
 $environmentFile = Join-Path $projectRoot '.env'
 $launcherLog = Join-Path $runRoot 'public-launcher.log'
 
@@ -34,10 +35,21 @@ function Test-Port([int]$port) {
 
 function Test-Http([string]$url) {
   try {
-    return (Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200
+    return (Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200
   } catch {
     return $false
   }
+}
+
+function Wait-Http([string]$url, [int]$timeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+  do {
+    if (Test-Http $url) {
+      return $true
+    }
+    Start-Sleep -Seconds 1
+  } while ((Get-Date) -lt $deadline)
+  return $false
 }
 
 function Test-Redis {
@@ -55,13 +67,18 @@ function Test-Redis {
 }
 
 function Test-Worker {
-  $previousPreference = $ErrorActionPreference
-  $ErrorActionPreference = 'Continue'
+  if (-not (Test-Redis)) {
+    return $false
+  }
   try {
-    $response = & $python -m celery -A stockhub.worker:celery_app inspect ping --timeout=5 2>$null
-    return $LASTEXITCODE -eq 0 -and ($response -join "`n") -match 'pong'
-  } finally {
-    $ErrorActionPreference = $previousPreference
+    $heartbeat = & $redisCli -h 127.0.0.1 -p 6379 get stockhub:worker:heartbeat 2>$null
+    if (-not $heartbeat) {
+      return $false
+    }
+    $heartbeatTime = [datetimeoffset]::Parse($heartbeat).ToUniversalTime()
+    return ([datetimeoffset]::UtcNow - $heartbeatTime).TotalSeconds -le 20
+  } catch {
+    return $false
   }
 }
 
@@ -104,7 +121,7 @@ function Start-TrackedProcess(
   $redisConfig,
   $caddy,
   $caddyConfig,
-  $cloudflared,
+  $ngrok,
   $environmentFile,
   (Join-Path $webStandalone 'server.js')
 ) | ForEach-Object { Assert-File $_ }
@@ -135,20 +152,14 @@ if (-not (Test-Http 'http://127.0.0.1:3000/login')) {
   }
   $env:NODE_ENV = 'production'
   $env:PORT = '3000'
-  $env:HOSTNAME = '0.0.0.0'
+  $env:HOSTNAME = '127.0.0.1'
   Start-TrackedProcess `
     'C:\Program Files\nodejs\node.exe' @('server.js') $webStandalone `
     (Join-Path $runRoot 'public-web.pid') `
     (Join-Path $runRoot 'public-web.out.log') `
     (Join-Path $runRoot 'public-web.err.log') | Out-Null
 }
-for ($attempt = 0; $attempt -lt 45; $attempt += 1) {
-  if (Test-Http 'http://127.0.0.1:3000/login') {
-    break
-  }
-  Start-Sleep -Seconds 1
-}
-if (-not (Test-Http 'http://127.0.0.1:3000/login')) {
+if (-not (Wait-Http 'http://127.0.0.1:3000/login' 60)) {
   throw 'StockHub production frontend did not become ready.'
 }
 
@@ -161,68 +172,60 @@ if (-not (Test-Port 8080)) {
 }
 
 $publicUrlFile = Join-Path $runRoot 'public-url.txt'
-$tunnelRunning = Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue |
-  Where-Object { $_.Path -eq $cloudflared } |
+$tunnelRunning = Get-Process -Name 'ngrok' -ErrorAction SilentlyContinue |
+  Where-Object { $_.Path -eq $ngrok } |
   Select-Object -First 1
-$savedPublicUrl = $null
-if (Test-Path -LiteralPath $publicUrlFile) {
-  $candidateUrl = (Get-Content -LiteralPath $publicUrlFile -Raw).Trim()
-  if ($candidateUrl -match '^https://[a-z0-9-]+\.trycloudflare\.com$') {
-    $savedPublicUrl = $candidateUrl
+if ($tunnelRunning) {
+  try {
+    $activeTunnel = Invoke-RestMethod -Uri 'http://127.0.0.1:4040/api/tunnels' -TimeoutSec 3 |
+      Select-Object -ExpandProperty tunnels |
+      Where-Object {
+        $_.public_url -eq $publicUrl -and
+        $_.config.addr -eq 'http://127.0.0.1:8080'
+      } |
+      Select-Object -First 1
+  } catch {
+    $activeTunnel = $null
   }
-}
-if ($tunnelRunning -and $savedPublicUrl) {
-  $publicHealth = Test-Http "$savedPublicUrl/health/ready"
-  if (-not $publicHealth) {
-    Start-Sleep -Seconds 3
-    $publicHealth = Test-Http "$savedPublicUrl/health/ready"
-  }
-  if (-not $publicHealth) {
+  if (-not $activeTunnel) {
     $expiredTunnelId = $tunnelRunning.Id
     Stop-Process -Id $expiredTunnelId -Force -ErrorAction SilentlyContinue
     Wait-Process -Id $expiredTunnelId -Timeout 10 -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
     $tunnelRunning = $null
-    Write-LauncherLog "replacing unreachable tunnel $savedPublicUrl"
+    Write-LauncherLog 'replacing unhealthy ngrok tunnel'
   }
 }
 if (-not $tunnelRunning) {
-  Set-Content -LiteralPath (Join-Path $runRoot 'cloudflared.out.log') -Value ''
-  Set-Content -LiteralPath (Join-Path $runRoot 'cloudflared.err.log') -Value ''
   Start-TrackedProcess `
-    $cloudflared @(
-      'tunnel',
-      '--url',
+    $ngrok @(
+      'http',
+      "--url=$($publicUrl.Substring(8))",
       'http://127.0.0.1:8080',
-      '--protocol',
-      'http2',
-      '--no-autoupdate'
+      "--log=$(Join-Path $runRoot 'ngrok.log')",
+      '--log-format=json'
     ) $projectRoot `
-    (Join-Path $runRoot 'public-cloudflared.pid') `
-    (Join-Path $runRoot 'cloudflared.out.log') `
-    (Join-Path $runRoot 'cloudflared.err.log') | Out-Null
+    (Join-Path $runRoot 'public-ngrok.pid') `
+    (Join-Path $runRoot 'public-ngrok.out.log') `
+    (Join-Path $runRoot 'public-ngrok.err.log') | Out-Null
 }
 
-$publicUrl = $null
 for ($attempt = 0; $attempt -lt 60; $attempt += 1) {
-  $tunnelOutput = (
-    (Get-Content (Join-Path $runRoot 'cloudflared.err.log') -Raw -ErrorAction SilentlyContinue) +
-    "`n" +
-    (Get-Content (Join-Path $runRoot 'cloudflared.out.log') -Raw -ErrorAction SilentlyContinue)
-  )
-  $match = [regex]::Match($tunnelOutput, 'https://[a-z0-9-]+\.trycloudflare\.com')
-  if ($match.Success) {
-    $publicUrl = $match.Value
-    break
-  }
-  if ($tunnelRunning -and $savedPublicUrl) {
-    $publicUrl = $savedPublicUrl
-    break
+  try {
+    $activeTunnel = Invoke-RestMethod -Uri 'http://127.0.0.1:4040/api/tunnels' -TimeoutSec 3 |
+      Select-Object -ExpandProperty tunnels |
+      Where-Object { $_.public_url -eq $publicUrl } |
+      Select-Object -First 1
+    if ($activeTunnel) {
+      break
+    }
+  } catch {
+    $activeTunnel = $null
   }
   Start-Sleep -Seconds 1
 }
-if (-not $publicUrl) {
-  throw 'Cloudflare did not provide a public URL.'
+if (-not $activeTunnel) {
+  throw 'ngrok did not start the assigned public endpoint.'
 }
 Set-Content -LiteralPath $publicUrlFile -Value $publicUrl
 
@@ -247,8 +250,14 @@ if ($publicUrlChanged -and (Test-Port 8000)) {
       if ($process -and $process.ProcessName -match 'python') {
         Stop-Process -Id $process.Id -Force
       }
-    }
-  Start-Sleep -Seconds 2
+  }
+  $portDeadline = (Get-Date).AddSeconds(15)
+  while ((Test-Port 8000) -and (Get-Date) -lt $portDeadline) {
+    Start-Sleep -Milliseconds 500
+  }
+  if (Test-Port 8000) {
+    throw 'The previous StockHub API did not release port 8000.'
+  }
 }
 if (-not (Test-Port 8000)) {
   Start-TrackedProcess `
@@ -264,31 +273,6 @@ if (-not (Test-Port 8000)) {
     (Join-Path $runRoot 'public-api.pid') `
     (Join-Path $runRoot 'public-api.out.log') `
     (Join-Path $runRoot 'public-api.err.log') | Out-Null
-}
-
-$workerPid = Join-Path $runRoot 'public-worker.pid'
-if ($publicUrlChanged -and (Test-PidFile $workerPid)) {
-  $existingWorkerId = [int](Get-Content -LiteralPath $workerPid -Raw)
-  Stop-Process -Id $existingWorkerId -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Seconds 2
-}
-$workerReady = Test-Worker
-if (-not $workerReady) {
-  Start-TrackedProcess `
-    $python @(
-      '-m',
-      'celery',
-      '-A',
-      'stockhub.worker:celery_app',
-      'worker',
-      '--loglevel=info',
-      '--pool=solo',
-      '--logfile',
-      (Join-Path $runRoot 'public-worker.log')
-    ) $projectRoot `
-    $workerPid `
-    (Join-Path $runRoot 'public-worker.out.log') `
-    (Join-Path $runRoot 'public-worker.err.log') | Out-Null
 }
 
 $beatPid = Join-Path $runRoot 'public-beat.pid'
@@ -321,14 +305,38 @@ if (-not $beatReady -and -not (Test-PidFile $beatPid)) {
     (Join-Path $runRoot 'public-beat.err.log') | Out-Null
 }
 
-for ($attempt = 0; $attempt -lt 45; $attempt += 1) {
-  if (Test-Http 'http://127.0.0.1:8000/health/ready') {
-    break
+$workerPid = Join-Path $runRoot 'public-worker.pid'
+$workerReady = Test-Worker
+if (-not $workerReady) {
+  Start-TrackedProcess `
+    $python @(
+      '-m',
+      'celery',
+      '-A',
+      'stockhub.worker:celery_app',
+      'worker',
+      '--loglevel=info',
+      '--pool=solo',
+      '--logfile',
+      (Join-Path $runRoot 'public-worker.log')
+    ) $projectRoot `
+    $workerPid `
+    (Join-Path $runRoot 'public-worker.out.log') `
+    (Join-Path $runRoot 'public-worker.err.log') | Out-Null
+  $workerDeadline = (Get-Date).AddSeconds(30)
+  while (-not (Test-Worker) -and (Get-Date) -lt $workerDeadline) {
+    Start-Sleep -Seconds 1
   }
-  Start-Sleep -Seconds 1
+  if (-not (Test-Worker)) {
+    throw 'StockHub worker did not publish a health heartbeat.'
+  }
 }
-if (-not (Test-Http 'http://127.0.0.1:8000/health/ready')) {
+
+if (-not (Wait-Http 'http://127.0.0.1:8000/health/ready' 60)) {
   throw 'StockHub API did not become ready.'
+}
+if (-not (Wait-Http "$publicUrl/health/ready" 60)) {
+  throw 'StockHub public HTTPS endpoint did not become ready.'
 }
 
 Write-LauncherLog "ready at $publicUrl"

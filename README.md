@@ -281,8 +281,8 @@ local helper scripts:
 .\scripts\start_local_watchdog.ps1
 ```
 
-This starts a watchdog for the local API, web app, Celery worker, Celery beat, approval
-emails, and low-stock processing. Keep the computer awake while using the local app.
+This starts a watchdog for the API, web app, Celery worker, Celery beat, temporary public
+tunnel, approval emails, and low-stock processing. Keep the computer awake while using it.
 
 For a containerized full stack after database initialization:
 
@@ -323,6 +323,8 @@ and Cloudflare quick tunnel, then writes the current public URL to:
 
 Use `.\scripts\watch_public_stockhub.ps1` only for a machine that must keep a temporary
 demo alive while it remains powered on. It is not a replacement for cloud hosting.
+The watchdog enforces a hard timeout on each recovery attempt, so a stalled worker probe
+cannot leave an expired tunnel URL advertised indefinitely.
 
 ## Configuration
 
@@ -347,6 +349,25 @@ All backend variables use the `STOCKHUB_` prefix. Important settings include:
 | `STOCKHUB_SMTP_FROM_EMAIL` | Verified sender address |
 | `STOCKHUB_APPROVAL_TOKEN_MINUTES` | Lifetime of a single-use email review token |
 | `STOCKHUB_LOW_STOCK_THRESHOLD` | Available branch/product quantity that triggers an alert; default `10` |
+
+Verify API routing and provider connectivity without sending an email:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_integrations.py --require-public --require-email
+```
+
+Add `--require-openai` after `STOCKHUB_OPENAI_API_KEY` is configured. The check validates
+model access and SMTP authentication but does not generate an AI response or send mail.
+
+Run a safe authenticated end-to-end check through the local edge:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\verify_public_e2e.py
+```
+
+The check covers login, assistant execution, test-conversation cleanup, and authenticated
+WebSocket setup. Set `STOCKHUB_VERIFY_URL` only for a trusted production hostname; do not
+send administrator credentials through an account-less quick-tunnel URL.
 | `NEXT_PUBLIC_API_URL` | Browser-visible REST base URL |
 | `NEXT_PUBLIC_WS_URL` | Browser-visible WebSocket URL |
 

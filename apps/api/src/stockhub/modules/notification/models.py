@@ -6,11 +6,13 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -92,6 +94,14 @@ class LowStockAlert(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint("available_quantity >= 0", name="nonnegative_low_stock_available"),
         CheckConstraint("threshold >= 0", name="nonnegative_low_stock_threshold"),
+        Index(
+            "uq_notification_active_low_stock_alert",
+            "tenant_id",
+            "branch_id",
+            "product_id",
+            unique=True,
+            postgresql_where=text("resolved_at IS NULL"),
+        ),
     )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(

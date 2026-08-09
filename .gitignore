@@ -22,7 +22,6 @@ celerybeat-schedule*
 .DS_Store
 .idea/
 .vscode/
-
 # Next.js
 .next/
 .next-dev/
@@ -31,3 +30,6 @@ apps/web/.next-dev/
 
 # Node modules
 node_modules/
+
+# Redis dump
+*.rdb

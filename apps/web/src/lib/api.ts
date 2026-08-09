@@ -1,4 +1,18 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+const CONFIGURED_API_URL =
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+
+function isLoopback(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+}
+
+function apiUrl(): string {
+  if (typeof window === "undefined") return CONFIGURED_API_URL;
+  const configured = new URL(CONFIGURED_API_URL, window.location.origin);
+  if (!isLoopback(window.location.hostname) && isLoopback(configured.hostname)) {
+    return `${window.location.origin}/api/v1`;
+  }
+  return CONFIGURED_API_URL;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -24,7 +38,7 @@ let refreshPromise: Promise<boolean> | null = null;
 
 async function refreshSession(): Promise<boolean> {
   if (!refreshPromise) {
-    refreshPromise = fetch(`${API_URL}/auth/refresh`, {
+    refreshPromise = fetch(`${apiUrl()}/auth/refresh`, {
       method: "POST",
       credentials: "include",
       cache: "no-store",
@@ -55,7 +69,7 @@ export async function api<T>(
     const csrf = csrfToken();
     if (csrf) headers.set("X-CSRF-Token", csrf);
   }
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(`${apiUrl()}${path}`, {
     ...init,
     headers,
     credentials: "include",
@@ -85,9 +99,14 @@ export async function api<T>(
 export function websocketUrl(): string {
   if (typeof window === "undefined") return "";
   const configured = process.env.NEXT_PUBLIC_WS_URL;
-  if (configured) return configured;
-  const apiUrl = new URL(API_URL, window.location.origin);
-  apiUrl.protocol = apiUrl.protocol === "https:" ? "wss:" : "ws:";
-  apiUrl.pathname = `${apiUrl.pathname}/realtime/ws`;
-  return apiUrl.toString();
+  if (configured) {
+    const configuredUrl = new URL(configured, window.location.origin);
+    if (isLoopback(window.location.hostname) || !isLoopback(configuredUrl.hostname)) {
+      return configured;
+    }
+  }
+  const websocket = new URL(apiUrl(), window.location.origin);
+  websocket.protocol = websocket.protocol === "https:" ? "wss:" : "ws:";
+  websocket.pathname = `${websocket.pathname}/realtime/ws`;
+  return websocket.toString();
 }

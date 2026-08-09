@@ -173,8 +173,8 @@ async def branch_sales_report(
                 gross_margin=_margin(gross_profit, net_sales),
             )
         )
-    total_cost = sum((metric.cost_of_goods for metric in metrics), ZERO)
-    total_profit = sum((metric.gross_profit for metric in metrics), ZERO)
+    total_cost = sum((metric.cost_of_goods or ZERO for metric in metrics), ZERO)
+    total_profit = sum((metric.gross_profit or ZERO for metric in metrics), ZERO)
     total_net_sales = sum((metric.revenue - metric.tax for metric in metrics), ZERO)
     return BranchSalesReport(
         period_start=period_start,
@@ -430,11 +430,11 @@ async def branch_detail_report(
     completed_sales = await db.scalar(select(func.count(Sale.id)).where(*sales_filter))
     net_sales = sum((product.net_sales for product in products), ZERO)
     tax = sum((product.tax for product in products), ZERO)
-    cost_of_goods = sum((product.cost_of_goods for product in products), ZERO)
+    cost_of_goods = sum((product.cost_of_goods or ZERO for product in products), ZERO)
     gross_profit = net_sales - cost_of_goods
     transaction_count = int(completed_sales or 0)
     inventory_units = sum((item.on_hand for item in inventory), ZERO)
-    inventory_value = sum((item.stock_value for item in inventory), ZERO)
+    inventory_value = sum((item.stock_value or ZERO for item in inventory), ZERO)
     return BranchDetailReport(
         branch_id=branch.id,
         branch_code=branch.code,

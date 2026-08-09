@@ -74,8 +74,8 @@ def _percentage(numerator: Decimal, denominator: Decimal) -> Decimal:
     )
 
 
-def _money(value: Decimal) -> str:
-    return f"₹{value:,.2f}"
+def _money(value: Decimal | None) -> str:
+    return f"₹{value or ZERO:,.2f}"
 
 
 def _matches(question: str, value: str) -> bool:
@@ -165,7 +165,9 @@ def _verified_answer(
         names = ", ".join(
             f"{item.product_name} ({item.available:,.0f})" for item in lowest
         )
-        inventory_value = sum((detail.inventory_value for detail in details), ZERO)
+        inventory_value = sum(
+            (detail.inventory_value or ZERO for detail in details), ZERO
+        )
         return (
             f"Lowest available inventory: {names}. Total inventory value is "
             f"{_money(inventory_value)}. Review sales velocity before reordering.",
@@ -180,7 +182,11 @@ def _verified_answer(
     if any(word in normalized for word in ("best employee", "top employee", "performer")):
         top = max(
             employees,
-            key=lambda item: (item.target_attainment, item.gross_profit, item.revenue),
+            key=lambda item: (
+                item.target_attainment,
+                item.gross_profit or ZERO,
+                item.revenue,
+            ),
             default=None,
         )
         if top is not None:
@@ -216,11 +222,15 @@ def _verified_answer(
         return f"Branch comparison — {comparison}.", _summary_evidence(ranking[0])
     if any(word in normalized for word in ("profit", "margin", "cost", "cogs")):
         net_sales = sum((detail.net_sales for detail in details), ZERO)
-        cost = sum((detail.cost_of_goods for detail in details), ZERO)
+        cost = sum((detail.cost_of_goods or ZERO for detail in details), ZERO)
         profit = net_sales - cost
         margin = _percentage(profit, net_sales)
-        top_product = max(products, key=lambda item: item.gross_profit, default=None)
-        low_margin = min(products, key=lambda item: item.gross_margin, default=None)
+        top_product = max(
+            products, key=lambda item: item.gross_profit or ZERO, default=None
+        )
+        low_margin = min(
+            products, key=lambda item: item.gross_margin or ZERO, default=None
+        )
         answer = (
             f"Gross profit is {_money(profit)} on {_money(net_sales)} net sales, "
             f"a {margin}% gross margin."
@@ -242,8 +252,12 @@ def _verified_answer(
             CopilotEvidence(label="Gross margin", value=f"{margin}%"),
         ]
     if any(word in normalized for word in ("recommend", "plan", "improve", "action")):
-        top_product = max(products, key=lambda item: item.gross_profit, default=None)
-        low_margin = min(products, key=lambda item: item.gross_margin, default=None)
+        top_product = max(
+            products, key=lambda item: item.gross_profit or ZERO, default=None
+        )
+        low_margin = min(
+            products, key=lambda item: item.gross_margin or ZERO, default=None
+        )
         low_stock = min(inventory, key=lambda item: item.available, default=None)
         actions: list[str] = []
         if top_product:
@@ -264,7 +278,7 @@ def _verified_answer(
             details[0]
         )
     revenue = sum((detail.revenue for detail in details), ZERO)
-    profit = sum((detail.gross_profit for detail in details), ZERO)
+    profit = sum((detail.gross_profit or ZERO for detail in details), ZERO)
     net_sales = sum((detail.net_sales for detail in details), ZERO)
     transactions = sum(detail.completed_sales for detail in details)
     units = sum((detail.units for detail in details), ZERO)

@@ -62,6 +62,19 @@ class Settings(BaseSettings):
         return value
 
     def validate_production(self) -> None:
+        openai_key_present = bool(
+            self.openai_api_key
+            and self.openai_api_key.get_secret_value().strip()
+        )
+        smtp_username_present = bool(self.smtp_username and self.smtp_username.strip())
+        smtp_password_present = bool(
+            self.smtp_password
+            and self.smtp_password.get_secret_value().strip()
+        )
+        if self.ai_provider == "openai" and not openai_key_present:
+            raise ValueError("the OpenAI provider requires STOCKHUB_OPENAI_API_KEY")
+        if smtp_username_present != smtp_password_present:
+            raise ValueError("SMTP username and password must be configured together")
         if self.environment == "production":
             if not self.cookie_secure:
                 raise ValueError("production cookies must be secure")

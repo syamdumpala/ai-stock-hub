@@ -1,9 +1,10 @@
 import uuid
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
 from sqlalchemy import case, func, select
+from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from stockhub.core.database import get_db
@@ -202,7 +203,9 @@ async def create_adjustment(
     )
 
 
-def _request_response(row: tuple[ProductRequest, str, str, str]) -> ProductRequestResponse:
+def _request_response(
+    row: Row[Any] | tuple[ProductRequest, str, str, str],
+) -> ProductRequestResponse:
     request_item, branch_code, branch_name, requester_name = row
     return ProductRequestResponse(
         id=request_item.id,
